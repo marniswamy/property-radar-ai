@@ -1,15 +1,21 @@
 # Search criteria — edit to your needs, then commit.
+# Based on:
+# https://www.immobilienscout24.de/Suche/de/60326/wohnung-mieten
+#   ?numberofrooms=3.0-&price=-1600.0&livingspace=70.0-
+#   &pricetype=calculatedtotalrent&enteredFrom=result_list
+#
 # Used by services/immobilienscout.py (search URLs) and
 # agents/filter_agent.py (hard rules). Filter rules fall back to
 # the search values below when not overridden in the filter section.
 
 search:
   # One search is run per location; results are merged + deduplicated.
+  # 60326 = Frankfurt am Main (Bahnhofsviertel)
   locations:
-    - Frankfurt
+    - "60326"
   price_max: 1600
   rooms_min: 3
-  living_area_min: 0
+  living_area_min: 70
   parking: false
   garden: false
   property_type:
@@ -27,7 +33,7 @@ filter:
   # Any value left empty falls back to the matching search value above.
   price_max: 1600
   rooms_min: 3
-  living_area_min: 0
+  living_area_min: 70
   parking: false
   garden: false
   distance_to_work_max: 30

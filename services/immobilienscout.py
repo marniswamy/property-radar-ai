@@ -33,24 +33,33 @@ def _locations(criteria: dict) -> list[str]:
 
 
 def build_search_urls(criteria: dict) -> list[str]:
-    """One URL per location (or a single unscoped URL)."""
+    """One URL per location (or a single unscoped URL).
+
+    Uses the /Suche/de/{zip}/{type}-{offer} path format, e.g.:
+    /Suche/de/60326/wohnung-mieten?numberofrooms=3.0-&price=-1600.0&livingspace=70.0-
+    """
     s = criteria.get("search", {})
     types = s.get("property_type") or ["house"]
     if isinstance(types, str):
         types = [types]
+    offer = "mieten" if s.get("offer_type", "buy") == "rent" else "kaufen"
     urls = []
     for location in _locations(criteria):
         for ptype in types:
+            slug = "wohnung" if ptype == "apartment" else "haus"
             params = {
-                "offerType": "BUY" if s.get("offer_type", "buy") == "buy" else "RENT",
-                "realEstateType": "HOUSE" if ptype == "house" else "APARTMENT",
-                "priceTo": s.get("price_max", ""),
-                "numberOfRoomsFrom": s.get("rooms_min", ""),
-                "livingSpaceFrom": s.get("living_area_min", ""),
+                "numberofrooms": f"{s['rooms_min']}.0-" if s.get("rooms_min") else "",
+                "price": f"-{s['price_max']}.0" if s.get("price_max") else "",
+                "livingspace": f"{s['living_area_min']}.0-" if s.get("living_area_min") else "",
+                "pricetype": "calculatedtotalrent" if offer == "mieten" else "",
+                "enteredFrom": "result_list",
                 "sorting": "DATE",
             }
             params = {k: v for k, v in params.items() if v != ""}
-            path = f"/Suche/{quote(location)}" if location else "/Suche"
+            if location:
+                path = f"/Suche/de/{quote(location)}/{slug}-{offer}"
+            else:
+                path = f"/Suche/de/{slug}-{offer}"
             urls.append(f"{BASE_URL}{path}?{urlencode(params)}")
     return urls
 
@@ -66,7 +75,7 @@ def demo_listings() -> list[Listing]:
         Listing(
             title="Bright 3-room apartment near park",
             price_eur=1450,
-            location="Frankfurt am Main, Bockenheim",
+            location="60326 Frankfurt am Main, Bahnhofsviertel",
             rooms=3,
             area_sqm=85,
             url="https://www.immobilienscout24.de/demo/1",
@@ -77,7 +86,7 @@ def demo_listings() -> list[Listing]:
         Listing(
             title="Modern 3-room flat with balcony",
             price_eur=1550,
-            location="Frankfurt am Main, Nordend",
+            location="60326 Frankfurt am Main, Bahnhofsviertel",
             rooms=3,
             area_sqm=78,
             url="https://www.immobilienscout24.de/demo/2",
@@ -88,7 +97,7 @@ def demo_listings() -> list[Listing]:
         Listing(
             title="Expensive 2-room studio",
             price_eur=1800,
-            location="Frankfurt am Main, Mitte",
+            location="60326 Frankfurt am Main, Bahnhofsviertel",
             rooms=2,
             area_sqm=55,
             url="https://www.immobilienscout24.de/demo/3",
