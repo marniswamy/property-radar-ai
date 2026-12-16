@@ -1,0 +1,58 @@
+# Search criteria — edit to your needs, then commit.
+# Used by services/immobilienscout.py (search URLs) and
+# agents/filter_agent.py (hard rules). Filter rules fall back to
+# the search values below when not overridden in the filter section.
+
+search:
+  # One search is run per location; results are merged + deduplicated.
+  locations:
+    - Frankfurt
+  price_max: 1600
+  rooms_min: 3
+  living_area_min: 0
+  parking: false
+  garden: false
+  property_type:
+    - apartment
+  # Max commute in minutes (only enforced when the listing states it,
+  # e.g. "25 Min. zum Hauptbahnhof" — otherwise scored by AI/heuristic).
+  distance_to_work_max: 30
+  # Your work address / station, used for commute estimates.
+  work_location: ""
+  offer_type: "rent"            # buy | rent
+  max_results: 50
+
+filter:
+  # Hard rules — a listing must pass ALL of these to be scored/emailed.
+  # Any value left empty falls back to the matching search value above.
+  price_max: 1600
+  rooms_min: 3
+  living_area_min: 0
+  parking: false
+  garden: false
+  distance_to_work_max: 30
+  # Keywords that must appear in title/location (empty = no requirement)
+  must_contain: []
+  # Keywords that disqualify a listing (e.g. "sanierungsbedürftig")
+  exclude_keywords: ["sanierungsbedürftig", "abriss", "zwangsversteigerung"]
+
+scoring:
+  # Minimum heuristic/AI score (0-100) to be emailed.
+  min_score: 40
+  # Weights for the heuristic fallback (must sum to 1.0)
+  weights:
+    price: 0.35
+    rooms: 0.15
+    area: 0.15
+    price_per_sqm: 0.15
+    parking: 0.05
+    garden: 0.05
+    commute: 0.10
+
+email:
+  # Recipient(s) — override with EMAIL_TO env var in GitHub Actions.
+  to: "ayyappa.marni@gmail.com"
+  subject_prefix: "[Property Radar]"
+
+# Set to true to use sample data instead of live scraping (no browser needed).
+demo_mode: false

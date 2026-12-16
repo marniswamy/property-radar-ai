@@ -1,0 +1,45 @@
+name: Daily Property Search
+
+on:
+  schedule:
+    - cron: "0 4 * * *"   # 06:00 Europe/Berlin (UTC+2 in summer)
+  workflow_dispatch:       # manual run button
+
+jobs:
+  search:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          playwright install --with-deps chromium
+
+      - name: Run search pipeline
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
+        run: python main.py
+
+      - name: Persist database
+        uses: actions/upload-artifact@v4
+        with:
+          name: properties-db
+          path: database/properties.db
+          retention-days: 90
+
+      - name: Commit updated database
+        run: |
+          git config user.name "property-radar-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add database/properties.db reports/latest.md || true
+          git diff --cached --quiet || git commit -m "chore: daily listings update" && git push
