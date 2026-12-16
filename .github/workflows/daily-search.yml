@@ -2,7 +2,7 @@ name: Daily Property Search
 
 on:
   schedule:
-    - cron: "0 4 * * *"   # 06:00 Europe/Berlin (UTC+2 in summer)
+    - cron: "5 19 * * *"  # 20:05 Europe/Berlin (UTC+1 in winter)
   workflow_dispatch:       # manual run button
 
 # Allow the workflow to commit the updated database back to the repo
