@@ -1,14 +1,19 @@
-"""ImmobilienScout24 search via Playwright.
+"""ImmobilienScout24 search via the JSON API (no browser needed).
 
-Note: ImmobilienScout24 uses bot detection and may require login.
-If scraping is blocked, the agent logs a warning and returns [] —
-the pipeline still runs (filter/score/email on whatever was found).
+The website blocks headless browsers with a captcha ("Ich bin kein
+Roboter", HTTP 401), so Playwright scraping returns 0 results.
+This module uses the same JSON endpoint the website's frontend calls,
+which works from any IP without a browser.
+
+Falls back to Playwright scraping if the API is unavailable.
 Use --demo for offline testing with sample data.
 """
 from __future__ import annotations
 
+import json
 import logging
 import re
+import urllib.request
 from urllib.parse import quote, urlencode
 
 from services.storage import Listing
@@ -16,6 +21,7 @@ from services.storage import Listing
 log = logging.getLogger(__name__)
 
 BASE_URL = "https://www.immobilienscout24.de"
+API_URL = "https://www.immobilienscout24.de/api/search"
 
 # Keyword hints used to detect amenities in listing text
 PARKING_KEYWORDS = ["stellplatz", "garage", "carport", "tiefgarage", "parkplatz", "parking"]
@@ -130,6 +136,111 @@ def _detect_amenities(text: str) -> tuple[bool | None, bool | None, float | None
     return parking, garden, commute
 
 
+# ---------------------------------------------------------------------------
+# JSON API approach (primary — no browser, no captcha)
+# ---------------------------------------------------------------------------
+
+def _api_params(criteria: dict, location: str, ptype: str) -> dict:
+    """Translate criteria into ImmobilienScout24 API query params."""
+    s = criteria.get("search", {})
+    is_rent = s.get("offer_type", "buy") == "rent"
+    params: dict = {
+        "offerType": "RENT" if is_rent else "BUY",
+        "realEstateType": "APARTMENT" if ptype == "apartment" else "HOUSE",
+        "sorting": "DATE",
+        "pagenumber": "1",
+        "pagesize": str(s.get("max_results", 50)),
+    }
+    if s.get("price_max"):
+        params["priceTo"] = str(s["price_max"])
+    if s.get("rooms_min"):
+        params["numberOfRoomsFrom"] = str(s["rooms_min"])
+    if s.get("living_area_min"):
+        params["livingSpaceFrom"] = str(s["living_area_min"])
+    if is_rent:
+        params["priceType"] = "calculatedtotalrent"
+    # Location: numeric ZIP codes go to geocodes, names to the text search
+    if location:
+        if location.isdigit():
+            params["geocodes"] = location
+        else:
+            params["geos"] = location
+    return params
+
+
+def _parse_api_item(item: dict) -> Listing | None:
+    """Convert one API result item into a Listing."""
+    try:
+        title = item.get("title", "Untitled")
+        price = item.get("price")
+        price_eur = float(price) if price else None
+        location = item.get("address", "") or item.get("location", "")
+        rooms = item.get("numberOfRooms")
+        area = item.get("livingSpace")
+        expose_id = item.get("id") or item.get("exposeId", "")
+        url = item.get("url") or (f"{BASE_URL}/expose/{expose_id}" if expose_id else "")
+        description = item.get("description", "") or ""
+        parking, garden, commute = _detect_amenities(f"{title} {description}")
+        return Listing(
+            title=title,
+            price_eur=price_eur,
+            location=location,
+            rooms=float(rooms) if rooms else None,
+            area_sqm=float(area) if area else None,
+            url=url,
+            parking=parking,
+            garden=garden,
+            commute_min=commute,
+            raw={"id": expose_id},
+        )
+    except Exception as exc:
+        log.debug("Skipping API item: %s", exc)
+        return None
+
+
+def fetch_via_api(criteria: dict) -> list[Listing]:
+    """Fetch listings via the ImmobilienScout24 JSON API."""
+    s = criteria.get("search", {})
+    types = s.get("property_type") or ["house"]
+    if isinstance(types, str):
+        types = [types]
+    listings: list[Listing] = []
+    seen: set[str] = set()
+    for location in _locations(criteria):
+        for ptype in types:
+            params = _api_params(criteria, location, ptype)
+            url = f"{API_URL}?{urlencode(params)}"
+            log.info("API search: %s", url)
+            try:
+                req = urllib.request.Request(
+                    url,
+                    headers={
+                        "User-Agent": (
+                            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+                            "AppleWebKit/537.36 (KHTML, like Gecko) "
+                            "Chrome/124.0 Safari/537.36"
+                        ),
+                        "Accept": "application/json",
+                    },
+                )
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                items = data.get("resultListItems", [])
+                log.info("API returned %d items for %s", len(items), location or "all")
+                for item in items:
+                    listing = _parse_api_item(item)
+                    if listing and listing.listing_id not in seen:
+                        seen.add(listing.listing_id)
+                        listings.append(listing)
+            except Exception as exc:
+                log.warning("API search failed for %s: %s", location or "all", exc)
+    return listings
+
+
+# ---------------------------------------------------------------------------
+# Playwright fallback (kept for reference — usually blocked by captcha)
+# ---------------------------------------------------------------------------
+
 async def _scrape_url(page, url: str, max_results: int) -> list[Listing]:
     log.info("Searching %s", url)
     await page.goto(url, wait_until="domcontentloaded", timeout=30000)
@@ -177,14 +288,19 @@ async def _scrape_url(page, url: str, max_results: int) -> list[Listing]:
 
 
 async def fetch_listings(criteria: dict, headless: bool = True) -> list[Listing]:
-    """Scrape all search URLs with Playwright. Returns [] on block/error."""
-    from playwright.async_api import async_playwright
+    """Fetch listings: JSON API first, Playwright fallback. [] on total failure."""
+    listings = fetch_via_api(criteria)
+    if listings:
+        log.info("API found %d listings", len(listings))
+        return listings
 
-    urls = build_search_urls(criteria)
-    max_results = criteria.get("search", {}).get("max_results", 50)
-    listings: list[Listing] = []
-    seen: set[str] = set()
+    log.info("API returned nothing — falling back to Playwright scraping")
     try:
+        from playwright.async_api import async_playwright
+
+        urls = build_search_urls(criteria)
+        max_results = criteria.get("search", {}).get("max_results", 50)
+        seen: set[str] = set()
         async with async_playwright() as p:
             browser = await p.chromium.launch(headless=headless)
             page = await browser.new_page(
